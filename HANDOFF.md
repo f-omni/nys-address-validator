@@ -5,7 +5,7 @@ work. Read this file first, then `README.md` ("How the spell check works" and
 "How the tool decides"), then the plan page.
 
 - Fork with the work: `f-omni/nys-address-validator` (upstream: `Halcykon/nys-address-validator`)
-- Pull request 1 (Phases 0, 2 and 3) is merged into `main` of the fork. Start new work on a new branch from `main` and open a pull request.
+- Pull requests 1 and 2 (Phases 0, 2 and 3) are merged into `main` of the fork. Pull request 3 (`phase3-closer-street`) is open. Start new work on a new branch from `main` and open a pull request.
 - The upstream repository does not have this work. A pull request to it is the owner's decision.
 - Plan page (owner only): https://claude.ai/artifact/YCb9hDFXyqX7FgvMvAmqGr
   Change it with small edits only. Do not publish it again from a local copy.
@@ -136,7 +136,29 @@ Contents of the last commit of code ("Phase 3, part 2"):
 - Probe D (the house number is not in the data: VALID or FIXED is wrong);
   two spellings of one street are not a finding; option columns in the details file.
 
-First task: the rule for probe D (section 5, item 0).
+**Written after that test, NOT yet measured on the real data** (branch
+`phase3-closer-street`, pull request 3):
+
+- `HOLD_CLOSER_STREET` (README rule 11): in `fuzzy()` and `_pad_fuzzy()`, a
+  candidate is held if a street with a higher name score does not have the house
+  number. For 6 of the 7 wrong rows of probe D.
+- The ZIP rule (`_zip_hold`) now uses the street of the candidate, so it also
+  works if the typed street has a typing error. For the 7th row (`6 BROOADWAY`,
+  ZIP 11691 -> 11414).
+- `HOLD_CITY_GUESS` (README rule 12, `WEAK_CITY_SCORE = 0.8`): no usable ZIP and
+  no city with a score of 0.90: the 5 nearest city names are tried, REVIEW only.
+  For the 87 "ZIP and city not found" rows. Their typed city is mostly an error
+  in the first letters (`ICERO`, `ALNANY`), which Jaro-Winkler scores low.
+- Probes: a test address that is real (404 for 440) is not used and is counted
+  in the report text; probe D has a third kind, "street type missing".
+
+First task: get the large test for this branch. Expected: probe D "1 typing
+error" 7 -> 0; probe C "Street name: 1 typing error" stays near 2,892 correct
+(the cost of rule 11); "City: 1 typing error, no ZIP" not found 106 -> about 19,
+the others REVIEW with the answer as option 1. Read the new probe D kind: with a
+missing street type, two streets with the same name ("MAIN ST", "MAIN AVE") get
+the same score, and rule 11 holds only for a higher score. If that kind has
+wrong results, hold for an equal score too and measure the cost in "Street type missing".
 
 Where things are:
 
@@ -161,18 +183,10 @@ Rules of the design that must stay:
 
 ## 5. What to do next
 
-0. **Rule for probe D ("a closer street name").** In `fuzzy()` in
-   `validator/statewide_duckdb.py`: find the street of the pool (ZIP and city)
-   whose name is nearest to the typed street, with or without the house number.
-   If that street is not the street of the best candidate (and not
-   `same_spelling` with it), and its name score is higher, give the candidate a
-   new hold, for example "a street with a closer name is in this area but does
-   not have this house number". Add the text to `HOLDS` in `classify.py`, a rule
-   in the README, and tests. Then measure with the large test: probe D must go
-   from 7 to 0, and the cost is the number of probe C rows "Street name: 1
-   typing error" (2,892 correct now) that go to REVIEW.
-   Also: make the probe fix for PAD (section 3), and find why "City: 1 typing
-   error, no ZIP" has 106 not found (87 "ZIP and city not found"; 93 in the run before).
+0. Measure pull request 3 (section 4). If the REVIEW rows with a guessed city
+   have the right answer as option 1 in nearly all rows, consider FIXED for a
+   city that is 1 edit away and has the house number and street (measure wrong
+   fixes with a probe first).
 1. Phase 3, remaining:
    - PO Box and rural-route rows get their own status (changes `app.py` too).
    - Fractions (`123 1/2`) and joined house numbers (`123MAIN ST`).

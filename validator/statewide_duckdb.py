@@ -21,7 +21,8 @@ import jellyfish
 from rapidfuzz import fuzz, process
 from rapidfuzz.distance import JaroWinkler, Levenshtein
 
-from .classify import (FIXED, HOLD_DIRECTION, HOLD_DIRECTION_CHOICE, HOLD_LETTER, HOLD_NO_CITY,
+from .classify import (FIXED, HOLD_CITY_GUESS, HOLD_CLOSER_STREET, HOLD_DIRECTION, HOLD_DIRECTION_CHOICE,
+                       HOLD_LETTER, HOLD_NO_CITY,
                        HOLD_OTHER_TOWN, HOLD_STREET_EXISTS, HOLD_WORD, HOLD_ZIP_HAS_STREET, NOT_FOUND,
                        REASON_NO_HOUSE, REVIEW, VALID, Candidate, Result, decide)
 
@@ -30,6 +31,7 @@ from .classify import (FIXED, HOLD_DIRECTION, HOLD_DIRECTION_CHOICE, HOLD_LETTER
 # error, so these candidates come after the house-number candidates (0.90)
 # in the REVIEW options.
 HELD_SCORE = 0.85
+WEAK_CITY_SCORE = 0.8  # a city name this similar is used only for REVIEW
 _HELD_LOW = (HOLD_STREET_EXISTS, HOLD_OTHER_TOWN, HOLD_NO_CITY, HOLD_ZIP_HAS_STREET)
 from .normalize import (DIRECTIONS, SUFFIXES, UNIT_WEAK, Address, _unit_id, city_key, route_parts,
                         same_spelling, street_base, street_canon, street_key, street_squash,
@@ -362,8 +364,12 @@ class StatewideMatcher:
                 score -= 0.02
             elif not z:
                 ch.append(f"ZIP added: {rz}")
-            if not hold and z and rz != z and rsk == sk:
-                hold = self._zip_hold(sk, z)
+            if weak_city and not hold:
+                hold = HOLD_CITY_GUESS
+            if not hold and z and rz != z:
+                # The ZIP in the file has the street of this candidate, but not
+                # this house number there. Also for a street with a typing error.
+                hold = self._zip_hold(rsk, z)
             if hold in _HELD_LOW:
                 score = min(score, HELD_SCORE)
             cands.append(Candidate(round(score, 4), rh, st, city, rz, county, lat, lon,
@@ -371,11 +377,23 @@ class StatewideMatcher:
 
         # City typo ("BROOKLN") -> closest known city.
         city_pool_key = c
+        weak_city = False
         if c and c not in self.by_city and self.cities:
             m = process.extractOne(c, self.cities, scorer=JaroWinkler.normalized_similarity,
                                    score_cutoff=0.9)
             if m:
                 city_pool_key = m[0]
+            elif not self.by_zip.get(z):
+                # No usable ZIP and no close city name ("ICERO", "ALNANY": an
+                # error in the first letters gives a low score). Use a less
+                # similar city name, and prefer one that has the typed street.
+                # The city is a guess: all candidates are REVIEW.
+                near = process.extract(c, self.cities, scorer=JaroWinkler.normalized_similarity,
+                                       limit=5, score_cutoff=WEAK_CITY_SCORE)
+                if near:
+                    city_pool_key = next((n[0] for n in near if sk in self.by_city.get(n[0], ())),
+                                         near[0][0])
+                    weak_city = True
 
         # Step 3: right street and house, wrong ZIP (same first 3 digits).
         # A 3-digit ZIP area has many towns, so the typed city must agree.
@@ -427,6 +445,7 @@ class StatewideMatcher:
             area = "(zip = ? OR city_key = ?)"
             recs = self._rows(f"house = ? AND street_key IN ({ph}) AND {area}",
                               [h, *streets, z, city_pool_key])
+            have = {rec[1] for rec in recs}
             for rec in recs:
                 rsk = rec[1]
                 via = best[rsk][1]
@@ -445,6 +464,13 @@ class StatewideMatcher:
                     # The typed address can be right: never choose for the user.
                     # (Two spellings of one name in the data are one street.)
                     hold = HOLD_STREET_EXISTS if sk in pool else name_hold(sk, via, pool)
+                if not hold and rsk != sk and any(
+                        sc > score_of[rsk] and t not in have and not same_spelling(t, rsk)
+                        for sc, t in top):
+                    # "SHERIDNA AVE": SHERIDAN AVE is nearer but does not have
+                    # the house number, SHERMAN AVE has it. The house number can
+                    # be only missing from the data for the nearer street.
+                    hold = HOLD_CLOSER_STREET
                 add(rec, score_of[rsk], ch, hold=hold)
 
             # Step 5: street is right, house number looks like a typo. Also when
@@ -582,13 +608,17 @@ class StatewideMatcher:
                     best_by_grp[g] = (SOUNDS_LIKE_SCORE, name)
         typed_exists = self.pad.group(boro, a.street_key) is not None
         cands = []
+        closer_missing = 0.0  # best score of a street that does not have the house number
         for sc, name in sorted(best_by_grp.values(), reverse=True)[:8]:
             c = self.pad.range_match(boro, name, a.house_key, a.zip_key)
             if not c:
+                closer_missing = max(closer_missing, sc)
                 continue
             c.score = sc
             # Same rules as for the NYS data: see fuzzy() and name_hold().
             c.hold = HOLD_STREET_EXISTS if typed_exists else name_hold(a.street_key, name, names)
+            if not c.hold and closer_missing > sc:
+                c.hold = HOLD_CLOSER_STREET
             c.changes.append(f"street '{a.street}' -> '{c.street}'"
                              + (f" {SOUNDS_LIKE}" if sc == SOUNDS_LIKE_SCORE else ""))
             if a.zip_key and c.zip and a.zip_key != c.zip:
