@@ -51,8 +51,10 @@ HOLD_LETTER = "a one-letter part of the street name is different"
 HOLD_OTHER_TOWN = "the address is in another town with a similar ZIP code"
 HOLD_NO_CITY = "the ZIP code is different and there is no city to confirm it"
 HOLD_ZIP_HAS_STREET = "the ZIP code in the file has this street but not this house number"
+HOLD_CLOSER_STREET = "a street with a closer name is here but does not have this house number"
+HOLD_CITY_GUESS = "the city was not found and a similar city name was used"
 HOLDS = (HOLD_STREET_EXISTS, HOLD_DIRECTION, HOLD_DIRECTION_CHOICE, HOLD_WORD, HOLD_LETTER,
-         HOLD_OTHER_TOWN, HOLD_NO_CITY, HOLD_ZIP_HAS_STREET)
+         HOLD_OTHER_TOWN, HOLD_NO_CITY, HOLD_ZIP_HAS_STREET, HOLD_CLOSER_STREET, HOLD_CITY_GUESS)
 
 
 @dataclass

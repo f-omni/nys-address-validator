@@ -203,7 +203,16 @@ The values in it do not change.
     house number is on that street in a different ZIP → REVIEW only. Your ZIP can
     be correct, and the house number can be wrong (two digits swapped) or missing
     from the data. The tool corrects a ZIP automatically only if the ZIP in your
-    file does not have the street.
+    file does not have the street. This rule also applies if the street name in
+    your file has a typing error.
+11. A street with a closer name is in the area, but it does not have your house
+    number, and a less similar street has it → REVIEW only. Example:
+    "13 SHERIDNA AVENUE". SHERIDAN AVENUE is one typing error away and does not
+    have house 13. SHERMAN AVENUE has house 13. The house can be new on
+    SHERIDAN AVENUE, so the tool does not choose SHERMAN AVENUE.
+12. The row has no usable ZIP and the city name is not near a known city name
+    (score below 0.90, for example "ALNANY") → REVIEW only. The tool uses a less
+    similar city name (score 0.80 or more) to find options.
 
 A wrong automatic fix is worse than a REVIEW row, so the rules are strict.
 On the synthetic test set: 95% of typo rows are fixed automatically, and 0 rows are fixed wrongly.
@@ -342,6 +351,11 @@ no other Madison Street). A missing street type is added automatically
 - **City.** If the city is not in the data, the tool uses the closest
   known city name with a Jaro-Winkler score of 0.90 or more (`BROOKLN`
   becomes `BROOKLYN`). This lowers the score of the address by 0.02.
+  An error in the first letters gives a low Jaro-Winkler score (`ICERO`
+  and `CICERO`: 0.88). If no city has 0.90 and the row has no usable ZIP,
+  the tool takes the 5 city names with a score of 0.80 or more. It uses the
+  first one that has the street of the row, or the most similar one. All
+  results from such a city are REVIEW.
 - **ZIP.** A ZIP that is different from the ZIP in the data lowers the
   score by 0.02. The tool shows the change in the `reason` column.
 - **House number.** If the street is correct (score 0.95 or more) but the
@@ -491,13 +505,15 @@ in 10,000 for these kinds of error.
 - One-line addresses without an error: 3,000 of 3,000 are VALID
   (before: 2,989).
 
-Known limit, from probe D: if a house number is not in the data and the
-street name has a typing error, the tool can choose a similar street that
-has the number. This occurred in 7 of 3,000 such test addresses
-("13 SHERIDNA AVENUE": Sheridan Avenue does not have house 13, Sherman
-Avenue has it, and the tool chose Sherman Avenue). If only the house
-number is not in the data, 0 of 3,000 were wrong. A rule for this case is
-the next change.
+Probe D in that test: if a house number is not in the data and the
+street name has a typing error, the tool chose a similar street that has
+the number in 7 of 3,000 test addresses ("13 SHERIDNA AVENUE": Sheridan
+Avenue does not have house 13, Sherman Avenue has it, and the tool chose
+Sherman Avenue). If only the house number is not in the data, 0 of 3,000
+were wrong. Rule 11, the addition to rule 10 and rule 12 in "How the tool
+decides" are newer than these measurements. Rule 11 and the addition to
+rule 10 are for these 7 rows. Rule 12 is for 87 rows of "city with a
+typing error, no ZIP" that were not found.
 
 ## NYC PAD (strongly recommended for NYC addresses)
 

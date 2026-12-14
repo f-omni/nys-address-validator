@@ -11,7 +11,8 @@ import pandas as pd
 import pytest
 
 from validator.choices import problem_group
-from validator.classify import (FIXED, HOLD_DIRECTION, HOLD_DIRECTION_CHOICE, HOLD_LETTER, HOLD_NO_CITY,
+from validator.classify import (FIXED, HOLD_CITY_GUESS, HOLD_CLOSER_STREET, HOLD_DIRECTION,
+                                HOLD_DIRECTION_CHOICE, HOLD_LETTER, HOLD_NO_CITY,
                                 HOLD_OTHER_TOWN, HOLD_STREET_EXISTS, HOLD_WORD, HOLD_ZIP_HAS_STREET, REVIEW,
                                 Candidate, decide)
 from validator.normalize import zip_key, zip_note
@@ -37,6 +38,10 @@ REFERENCE = [
     ("WARREN STREET", "BEACON", "12508", range(1, 30)),            # not in HUDSON 12534
     ("ORCHARD HILL ROAD", "BEACON", "12508", range(20, 26)),
     ("DELAWARE AVENUE", "BUFFALO", "14202", range(1, 40)),         # an ordinary typo is still fixed
+    ("SHERIDAN AVENUE", "CONGERS", "10920", range(15, 40, 2)),     # the nearer name, without house 13
+    ("SHERMAN AVENUE", "CONGERS", "10920", range(1, 15)),          # a similar name, with house 13
+    ("BROADWAY", "FAR ROCKAWAY", "11691", range(1, 5)),            # one street in two ZIP codes
+    ("BROADWAY", "FAR ROCKAWAY", "11693", range(6, 10)),
 ]
 
 
@@ -178,3 +183,36 @@ def test_ordinary_typos_are_still_fixed(matcher):
     assert o.status == FIXED and o.std_street == "CLINTON STREET"
     o = one(matcher, "3012", "Clinton", "Albany", "12207")
     assert o.status == FIXED and o.std_street == "CLINTON STREET"
+
+
+def test_a_closer_street_without_the_house_number(matcher):
+    # Probe D: SHERIDAN AVENUE is one typing error away and does not have house 13.
+    # SHERMAN AVENUE has it. The house can be new on SHERIDAN AVENUE: the tool must ask.
+    o = one(matcher, "13", "Sheridna Avenue", "Congers", "10920")
+    assert o.status == REVIEW
+    assert o.reason.startswith(HOLD_CLOSER_STREET)
+    assert "13 SHERMAN AVENUE, CONGERS NY 10920" in [o.option_1, o.option_2, o.option_3]
+    # The nearer street has the house number: an ordinary typing error, FIXED.
+    o = one(matcher, "17", "Sheridna Avenue", "Congers", "10920")
+    assert o.status == FIXED and o.std_street == "SHERIDAN AVENUE"
+
+
+def test_zip_rule_also_with_a_typing_error_in_the_street(matcher):
+    # 11691 has BROADWAY, but not house 6. House 6 is on BROADWAY in 11693.
+    o = one(matcher, "6", "Brooadway", "Far Rockaway", "11691")
+    assert o.status == REVIEW
+    assert "6 BROADWAY, FAR ROCKAWAY NY 11693" in [o.option_1, o.option_2, o.option_3]
+    # The house number is in the typed ZIP: FIXED.
+    o = one(matcher, "3", "Brooadway", "Far Rockaway", "11691")
+    assert o.status == FIXED and o.std_zip == "11691"
+
+
+def test_a_guessed_city_is_review(matcher):
+    # No ZIP, and the city name is not near enough to a known city for an automatic fix.
+    o = one(matcher, "3", "Avenue B", "Alnany", "")
+    assert o.status == REVIEW
+    assert o.reason.startswith(HOLD_CITY_GUESS)
+    assert o.option_1.startswith("3 AVENUE B, ALBANY")
+    # A near city name ("ALBNAY") is corrected as before.
+    o = one(matcher, "3", "Avenue B", "Albnay", "")
+    assert o.status == FIXED and o.std_city == "ALBANY"

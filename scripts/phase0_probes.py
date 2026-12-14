@@ -639,6 +639,16 @@ def probe_ordinary(m: StatewideMatcher, rng: random.Random, per_family: int, log
     log(f"  {len(cases):,} test addresses made")
     run(m, [c for c in cases if c["form"] == "split"], log=log)
     run(m, [c for c in cases if c["form"] == "one line"], one_line=True, log=log)
+    # The address with the error can be a real address (house 440 typed as
+    # 404, and 404 is in NYC PAD). VALID is then the right result, and the
+    # tool cannot know the true address: these rows are not used.
+    def typed_is_real(c: dict) -> bool:
+        got = (c["std_house"], street_key(c["std_street"]), c["std_zip"])
+        return (c["status"] in AUTO and bool(c.get("house"))
+                and got == (c.get("house"), street_key(c.get("street", "")), c.get("zip"))
+                and got != (c["true_house"], c["true_key"], c["true_zip"]))
+    typed_real = sum(typed_is_real(c) for c in cases)
+    cases = [c for c in cases if not typed_is_real(c)]
     by_family = {}
     for name, form, _ in FAMILIES:
         sub = [c for c in cases if c["kind"] == name]
@@ -655,12 +665,14 @@ def probe_ordinary(m: StatewideMatcher, rng: random.Random, per_family: int, log
             "wrong_fix_rate": (total["wrong address"] / auto) if auto else None,
             "wrong_fix_rate_upper95": up, "typos_that_made_a_real_street": skipped_real,
             "reference_records_with_unit_text_not_used": unit_text,
+            "typed_address_is_real_not_used": typed_real,
             "by_family": by_family, "cases": cases}
 
 
 # -------------------------------------- probe D: the address is not in the data
 D_KINDS = ["House number not in the data, no error",
-           "House number not in the data, street name: 1 typing error"]
+           "House number not in the data, street name: 1 typing error",
+           "House number not in the data, street type missing"]
 
 
 def probe_missing_house(m: StatewideMatcher, rng: random.Random, per_kind: int, log=print) -> dict:
@@ -673,6 +685,7 @@ def probe_missing_house(m: StatewideMatcher, rng: random.Random, per_kind: int, 
     pool, _ = sample_addresses(m, rng, per_kind * 3, log)
     cases: list[dict] = []
     n = {k: 0 for k in D_KINDS}
+    rng_type = random.Random(20261214)
     for b in pool:
         if all(v >= per_kind for v in n.values()):
             break
@@ -697,6 +710,14 @@ def probe_missing_house(m: StatewideMatcher, rng: random.Random, per_kind: int, 
                     and typed_key not in m.by_city.get(b["city_key"], [])):
                 n[D_KINDS[1]] += 1
                 cases.append(dict(base, kind=D_KINDS[1], street=change["street"]))
+        if n[D_KINDS[2]] < per_kind:
+            # Its own random numbers: the test addresses of the kinds above stay the same.
+            change = f_suffix_missing(b, _clean(b["street"]).replace("-", " ").split(), rng_type)
+            typed_key = street_key(change["street"]) if change else b["key"]
+            if (typed_key != b["key"] and typed_key not in m.by_zip.get(b["zip"], [])
+                    and typed_key not in m.by_city.get(b["city_key"], [])):
+                n[D_KINDS[2]] += 1
+                cases.append(dict(base, kind=D_KINDS[2], street=change["street"]))
     log(f"  {len(cases):,} test addresses made")
     run(m, cases, log=log)
     by_kind = {}
@@ -769,6 +790,7 @@ def write_report(path: Path, meta: dict, res: dict) -> None:
     od_rate, od_upper = pct(od["wrong_fix_rate"]), pct(od["wrong_fix_rate_upper95"])
     od_wrong, od_auto, od_skipped = od["seen"], od["auto_results"], od["typos_that_made_a_real_street"]
     od_unit_text = od["reference_records_with_unit_text_not_used"]
+    od_real = od.get("typed_address_is_real_not_used", 0)
     kinds = [[k, v["tried"], v["changed"], v["seen"]] for k, v in la["by_kind"].items()]
     la_rows = [[c["kind"], c["street"], c["other_street"], c["city"], c["zip"], c["score"], c["status"],
                 c["std_street"], _yes(c["seen"])]
@@ -885,7 +907,8 @@ answer is known. Wrong-fix rate: {od_wrong} of {od_auto} VALID or FIXED results 
 address ({od_rate}; upper limit of the 95% interval: {od_upper}). {od_skipped} typos were not used
 because the typo made a different real street in the same area (that case is probe A1).
 {od_unit_text} reference records were not used because their street name has unit text
-(for example "SITE A10").</p>
+(for example "SITE A10"). {od_real} test addresses were not used because the address with the error
+is a real address, and the tool said VALID (for example house 440 typed as 404, and 404 is in NYC PAD).</p>
 {t_od}
 <p>Rows with a wrong address (VALID or FIXED, but not the true address):</p>
 {t_od_wrong}
